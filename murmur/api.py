@@ -62,7 +62,7 @@ class Murmur:
              gpu_memory_utilization: float | None = None, keep_failed_output: bool = False,
              backend: str = "vllm", checkpoint: str | Path | None = None,
              quantization: str | None = None, mmproj: str | Path | None = None,
-             llama_bin: str | Path | None = None, cpu_only: bool = False) -> "Murmur":
+             llama_bin: str | Path | None = None, cpu_only: bool = False, megakernels: bool = False) -> "Murmur":
         """Load a model.
 
         model          "vibevoice" (VibeVoice-ASR), "moss" (MOSS-Transcribe-Diarize), "voxtral"
@@ -73,6 +73,7 @@ class Murmur:
         mmproj         matching audio projector when checkpoint is a local GGUF file.
         llama_bin      llama-server executable for the managed llama.cpp backend.
         quantization   MLX weight format; bf16/int4/int8 select published weights when checkpoint is omitted.
+        megakernels    opt in to fused Metal kernels where supported by the MLX backend.
         checkpoint     MLX model directory/Hub ID overriding automatic checkpoint selection, or a llama.cpp
                        GGUF file/Hub repo[:quant].
         url            an already running server (``murmur serve``); otherwise one is started
@@ -95,6 +96,8 @@ class Murmur:
         gpu_memory_utilization  share of the GPU the started server takes (default 0.70, leaving
                        room for pyannote and the draft model on the same GPU).
         """
+        if megakernels and backend != "mlx":
+            raise ValueError("megakernels=True requires backend='mlx'.")
         client_cls = get_model(model)
         if diarize and diarizer not in ("pyannote", "nemotron"):
             raise ValueError(f"unknown diarizer {diarizer!r}; choose 'pyannote' or 'nemotron'")
@@ -158,7 +161,8 @@ class Murmur:
                 raise ValueError("Use batch_size=1 for MLX, or enable VibeVoice draft windows for batching.")
             if use_drafts and not hasattr(local_clients[client_cls.name], "decode_with_draft"):
                 raise ValueError("MLX speculative decoding is supported for MOSS and VibeVoice.")
-            client = local_clients[client_cls.name](checkpoint, quantization)
+            client_options = {"megakernels": megakernels} if client_cls.name == "vibevoice" else {}
+            client = local_clients[client_cls.name](checkpoint, quantization, **client_options)
             client.language = language
             drafter = None
             if use_drafts or not client_cls.diarizes:

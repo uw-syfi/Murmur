@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+from pathlib import Path
 from time import perf_counter
 
 import numpy as np
@@ -175,6 +176,11 @@ class VibeVoiceClient(DiarizingModel):
 
 
 class MLXVibeVoiceClient(MLXClient, VibeVoiceClient):
+    def __init__(self, checkpoint: str | Path | None = None, quantization: str | None = None,
+                 *, megakernels: bool = False):
+        super().__init__(checkpoint, quantization)
+        self.megakernels = megakernels
+
     def _load(self, checkpoint):
         from mlx_audio.stt.utils import load_model
         return load_model(checkpoint, strict=True)
@@ -189,7 +195,8 @@ class MLXVibeVoiceClient(MLXClient, VibeVoiceClient):
                 raise ValueError("VibeVoice draft verification requires an offline ASR checkpoint.")
             start = perf_counter()
             proposer = VibeVoiceDrafter.from_words(words, self.model.tokenizer, language)
-            text, stats = _generate_with_draft(self.model, audio, proposer, self.budget(audio))
+            text, stats = _generate_with_draft(self.model, audio, proposer, self.budget(audio),
+                                              megakernels=self.megakernels)
             return Reply(text, perf_counter() - start, speculative=stats)
 
     def decode_draft_batch(self, jobs, language):
@@ -204,7 +211,7 @@ class MLXVibeVoiceClient(MLXClient, VibeVoiceClient):
             eos = _stop_tokens(self.model)
             for audio, words in jobs:
                 starts.append(perf_counter())
-                first, cache = _prefill(self.model, audio)
+                first, cache = _prefill(self.model, audio, megakernels=self.megakernels)
                 proposer = VibeVoiceDrafter.from_words(words, self.model.tokenizer, language)
                 sequences.append(GreedySequence(first, proposer, eos, self.budget(audio)))
                 caches.append(cache)
@@ -214,13 +221,18 @@ class MLXVibeVoiceClient(MLXClient, VibeVoiceClient):
                     for seq, start, end in zip(sequences, starts, finished)]
 
 
-def _prefill(model, audio):
+def _prefill(model, audio, *, megakernels=False):
     import mlx.core as mx
     from mlx_audio.lm.models.cache import make_prompt_cache
 
     # Match mlx-audio's speech prompt and 2048-token prefill before verifying draft blocks.
     waveform = model._preprocess_audio(audio, sampling_rate=24_000)
-    speech = model.encode_speech(waveform)
+    if megakernels:
+        from .vibevoice_metal.encoder import encode_speech
+
+        speech = encode_speech(model, waveform)
+    else:
+        speech = model.encode_speech(waveform)
     ids, mask = model._build_prompt_tokens(speech, waveform.shape[1] / 24_000)
     embeddings = model._merge_speech_text_embeddings(ids, speech, mask)
     lm = model.language_model
@@ -240,10 +252,10 @@ def _stop_tokens(model):
     return {151643, 151645, model.tokenizer.eos_token_id}  # endoftext and im_end
 
 
-def _generate_with_draft(model, audio, proposer, budget):
+def _generate_with_draft(model, audio, proposer, budget, *, megakernels=False):
     import mlx.core as mx
 
-    first, cache = _prefill(model, audio)
+    first, cache = _prefill(model, audio, megakernels=megakernels)
     lm = model.language_model
 
     def verify(block):

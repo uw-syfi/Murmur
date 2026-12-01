@@ -88,7 +88,8 @@ def test_voxtral_decodes_on_loading_thread_and_attributes_words(monkeypatch, nam
     assert result.text == "hello" and result.speakers == ["A"]
 
 
-def test_vibevoice_routes_whisper_words_to_local_verifier(monkeypatch):
+@pytest.mark.parametrize("kernel_options", [{}, {"megakernels": True}])
+def test_vibevoice_routes_whisper_words_to_local_verifier(monkeypatch, kernel_options):
     from murmur.models import vibevoice
 
     model = Mock(is_streaming_model=False)
@@ -99,10 +100,12 @@ def test_vibevoice_routes_whisper_words_to_local_verifier(monkeypatch):
     stats = dict(proposed=4, accepted=2, verification_calls=3)
     generate = Mock(return_value=('[{"Start":0,"End":0.5,"Speaker":0,"Content":"hello"}]', stats))
     monkeypatch.setattr(vibevoice, "_generate_with_draft", generate)
-    with Murmur.load("vibevoice", backend="mlx", speculative="murmur", diarize=False) as pipeline:
+    with Murmur.load("vibevoice", backend="mlx", speculative="murmur", diarize=False,
+                     **kernel_options) as pipeline:
         tr = pipeline.transcribe(np.zeros(16000, dtype=np.float32), sr=16000)
     assert tr.text == "hello" and tr.stats["speculative"] == stats
     assert generate.call_args.args[2].dt.words == ["hello"]
+    assert generate.call_args.kwargs["megakernels"] is kernel_options.get("megakernels", False)
 
 
 def test_vibevoice_batches_chunks_in_order_and_keeps_single_pass_serial(monkeypatch):
