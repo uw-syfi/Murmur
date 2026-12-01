@@ -31,6 +31,7 @@ def main():
     parser.add_argument("rttm", type=Path)
     parser.add_argument("--device", choices=("cpu", "mps", "mlx"), help="Default to automatic PyTorch device selection")
     parser.add_argument("--diarizer", choices=("pyannote", "nemotron"), default="pyannote")
+    parser.add_argument("--megakernels", action="store_true", help="Enable fused Metal kernels for MLX pyannote")
     parser.add_argument("--speakers", type=int, help="Known speaker count, if available")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--runs", type=int, default=1)
@@ -41,6 +42,9 @@ def main():
 
     if args.diarizer == "nemotron" and (args.device != "mlx" or args.speakers is not None):
         parser.error("Nemotron requires --device mlx and infers the speaker count")
+
+    if args.megakernels and (args.device != "mlx" or args.diarizer != "pyannote"):
+        parser.error("--megakernels requires --device mlx and --diarizer pyannote")
 
     torch.set_num_threads(args.threads)
     waveform = load_audio(args.audio)
@@ -56,7 +60,7 @@ def main():
             placements = {"sortformer": "mlx:gpu"}
         else:
             from murmur.diarization.mlx import MLXDiarizer
-            diarizer = MLXDiarizer()
+            diarizer = MLXDiarizer(megakernels=args.megakernels)
             placements = dict.fromkeys(("segmentation", "embedding", "clustering"), "mlx:gpu")
         pipe = diarizer
     else:
@@ -79,6 +83,8 @@ def main():
 
     if device == "mlx":
         result["mlx"] = version("mlx")
+        if args.diarizer == "pyannote":
+            result["megakernels"] = args.megakernels
     else:
         result["pyannote_audio"] = version("pyannote.audio")
 

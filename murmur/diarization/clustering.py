@@ -17,7 +17,7 @@ def unit(x):
     return x * mx.rsqrt(mx.maximum(mx.square(x).sum(axis=-1, keepdims=True), 1e-20))
 
 
-def linkage(points):
+def linkage(points, *, megakernels=False):
     """Build the centroid dendrogram with bounded distance-matrix storage.
 
     Cache each live centroid's closest neighbour. After a merge only rows
@@ -25,6 +25,14 @@ def linkage(points):
     Other rows need just one comparison against the new centroid.
     """
     n = len(points)
+    # Use bounded host metadata and native GPU reductions for normalized
+    # speaker embeddings. Other devices, dtypes and sizes use the general path.
+    if (megakernels and 2 <= n <= 2048 and points.dtype == mx.float32 and 0 < points.shape[1] <= 512
+            and mx.default_device() == mx.Device(mx.gpu) and mx.metal.is_available()
+            and mx.device_info(mx.gpu)["device_name"].startswith("Apple M")
+            and (mx.abs(points) <= 2).all().item()):
+        from .metal.linkage import linkage as metal_linkage
+        return metal_linkage(points)
     points = points[:]  # Updates replace live centroids while preserving the input embeddings.
     ids = mx.arange(n)
     alive = mx.ones((n,), dtype=mx.bool_)
@@ -113,7 +121,7 @@ def cut_tree(children, heights, sizes, subtree_height, minimum, requested):
     return labels[group[:n]], sizes[roots], min_size
 
 
-def assign(embeddings, activity, minimum=None, requested=None):
+def assign(embeddings, activity, minimum=None, requested=None, *, megakernels=False):
     clean = activity * (activity.sum(axis=-1, keepdims=True) == 1)
     valid = (clean.sum(axis=1) >= 0.2 * activity.shape[1]) & mx.isfinite(embeddings).all(axis=-1)
     rows = selected(valid.reshape(-1))
@@ -121,7 +129,7 @@ def assign(embeddings, activity, minimum=None, requested=None):
         return mx.zeros(embeddings.shape[:2], dtype=mx.int32), 1
     train = embeddings.reshape(-1, embeddings.shape[-1])[rows]
     normalized = unit(train)
-    tree = linkage(normalized)
+    tree = linkage(normalized, megakernels=megakernels)
     labels, sizes, min_size = cut_tree(*tree, minimum, requested)
     large = selected(sizes >= min_size)
     if len(large) < 2:

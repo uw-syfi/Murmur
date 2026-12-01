@@ -174,7 +174,7 @@ class Murmur:
                 mlx_diarizer = MLXNemotronDiarizer()
             elif diarize:
                 from .diarization.mlx import MLXDiarizer
-                mlx_diarizer = MLXDiarizer(hf_token)
+                mlx_diarizer = MLXDiarizer(hf_token, megakernels=megakernels)
             return cls(client, chunk_s=chunk_s, batch_size=batch_size or 1, language=language,
                        draft_windows=use_drafts, drafter=drafter,
                        diarizer=mlx_diarizer, keep_failed_output=keep_failed_output)
