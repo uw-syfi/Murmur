@@ -14,19 +14,23 @@ from murmur.api import Murmur
 from murmur.types import Segment, Transcript
 
 
-@pytest.mark.parametrize("backend", ["vllm", "mlx"])
-def test_api_loads_selected_backend(backend, monkeypatch):
+@pytest.mark.parametrize(("backend", "megakernels"), [("vllm", False), ("mlx", False), ("mlx", True)])
+def test_api_loads_selected_backend(backend, megakernels, monkeypatch):
     model = MagicMock()
     load = MagicMock(return_value=nullcontext(model))
     serve = MagicMock()
     monkeypatch.setattr(Murmur, "load", load)
     monkeypatch.setattr(http_api, "serve_api", serve)
 
-    assert cli.main(["api", "--backend", backend, "--model", "moss", "--port", "8123",
-                     "--no-diarize", "--single-pass"]) == 0
+    args = ["api", "--backend", backend, "--model", "moss", "--port", "8123",
+            "--no-diarize", "--single-pass"]
+    if megakernels:
+        args.append("--megakernels")
+    assert cli.main(args) == 0
     load.assert_called_once()
     assert load.call_args.args == ("moss",)
     assert load.call_args.kwargs["backend"] == backend
+    assert load.call_args.kwargs["megakernels"] is megakernels
     assert load.call_args.kwargs["diarize"] is False
     serve.assert_called_once_with(model, "127.0.0.1", 8123, single_pass=True)
 

@@ -49,7 +49,7 @@ def test_wespeaker_single_column_convolution(channels):
     kernel = rng.normal(0, 0.05, size=(channels, 3, 3, channels)).astype(np.float32)
     bias = rng.normal(size=channels).astype(np.float32)
     residual = rng.normal(size=x.shape).astype(np.float32)
-    model = WeSpeaker({"conv.weight": mx.array(kernel), "conv.bias": mx.array(bias)})
+    model = WeSpeaker({"conv.weight": mx.array(kernel), "conv.bias": mx.array(bias)}, megakernels=True)
     actual = model.conv(mx.array(x), "conv", residual=mx.array(residual))
 
     # Only the middle column of the filter overlaps this one-column input.
@@ -62,7 +62,8 @@ def test_wespeaker_single_column_convolution(channels):
 
 
 @pytest.mark.parametrize(("channels", "with_residual"), [(32, False), (64, True)])
-def test_wespeaker_rectangular_convolution_partial_tiles(channels, with_residual):
+@pytest.mark.parametrize("megakernels", [False, True])
+def test_wespeaker_rectangular_convolution_partial_tiles(channels, with_residual, megakernels):
     from unittest.mock import patch
     from murmur.diarization.metal import winograd_rect
     from murmur.diarization.networks import WeSpeaker
@@ -76,12 +77,12 @@ def test_wespeaker_rectangular_convolution_partial_tiles(channels, with_residual
     kernel = rng.normal(0, 0.05, size=(channels, 3, 3, channels)).astype(np.float32)
     bias = rng.normal(size=channels).astype(np.float32)
     residual = rng.normal(size=x.shape).astype(np.float32) if with_residual else None
-    model = WeSpeaker({"conv.weight": mx.array(kernel), "conv.bias": mx.array(bias)})
+    model = WeSpeaker({"conv.weight": mx.array(kernel), "conv.bias": mx.array(bias)}, megakernels=megakernels)
     with patch.object(winograd_rect, "convolution", wraps=winograd_rect.convolution) as routed:
         actual = model.conv(mx.array(x), "conv", relu=True,
                             residual=mx.array(residual) if with_residual else None)
         mx.eval(actual)
-        routed.assert_called_once()
+        assert routed.call_count == int(megakernels)
 
     h, w = x.shape[1:3]
     padded = np.pad(x.astype(np.float64), ((0, 0), (1, 1), (1, 1), (0, 0)))
@@ -105,7 +106,7 @@ def test_wespeaker_stem_odd_time_strip(monkeypatch):
     audio = mx.array(rng.normal(size=(2, 400 + 6 * 160)).astype(np.float32))
     kernel = rng.normal(0, 0.2, size=(32, 3, 3, 1)).astype(np.float32)
     bias = rng.normal(size=32).astype(np.float32)
-    model = WeSpeaker({"conv1.weight": mx.array(kernel), "conv1.bias": mx.array(bias)})
+    model = WeSpeaker({"conv1.weight": mx.array(kernel), "conv1.bias": mx.array(bias)}, megakernels=True)
 
     # Capture the actual tensor passed from the production stem to ResNet.
     class ReachedResidualBlock(Exception):
@@ -130,14 +131,15 @@ def test_wespeaker_stem_odd_time_strip(monkeypatch):
     np.testing.assert_allclose(np.asarray(actual), np.maximum(expected, 0), rtol=1e-5, atol=3e-6)
 
 
-def test_centroid_linkage_matches_scipy():
+@pytest.mark.parametrize("megakernels", [False, True])
+def test_centroid_linkage_matches_scipy(megakernels):
     from scipy.cluster.hierarchy import linkage as reference
     from murmur.diarization.clustering import linkage, unit
 
     rng = np.random.default_rng(123)
     points = unit(mx.array(rng.normal(size=(85, 16)).astype("float32")))
     expected = reference(np.array(points), method="centroid")
-    children, heights, sizes, _ = linkage(points)
+    children, heights, sizes, _ = linkage(points, megakernels=megakernels)
     np.testing.assert_array_equal(children, expected[:, :2])
     np.testing.assert_allclose(heights, expected[:, 2], atol=1e-5)
     assert sizes.dtype == mx.int32
@@ -163,7 +165,8 @@ def test_speaker_count_bounds():
     assert assign(embeddings, mx.zeros_like(activity))[1] == 1
 
 
-def test_full_diarizer_against_mps_on_meeting_excerpt():
+@pytest.mark.parametrize("megakernels", [False, True])
+def test_full_diarizer_against_mps_on_meeting_excerpt(megakernels):
     import soundfile as sf
     import torch
     from murmur.audio import Diarizer
@@ -180,7 +183,7 @@ def test_full_diarizer_against_mps_on_meeting_excerpt():
     # window. Murmur clips its output to actual audio samples.
     duration = len(waveform) / sr
     expected = [(a, min(b, duration), k) for a, b, k in expected if a < duration]
-    actual = MLXDiarizer()(waveform, num_speakers=4)
+    actual = MLXDiarizer(megakernels=megakernels)(waveform, num_speakers=4)
     assert all(0 <= a < b <= duration for a, b, _ in actual)
     # Cluster numbers are local identifiers. Compare speaker partitions and
     # boundaries independently of a consistent renumbering.

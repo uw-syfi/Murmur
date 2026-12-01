@@ -30,6 +30,7 @@ def main():
     parser.add_argument("audio", type=Path)
     parser.add_argument("rttm", type=Path)
     parser.add_argument("--device", choices=("cpu", "mps", "mlx"), help="Default to automatic PyTorch device selection")
+    parser.add_argument("--megakernels", action="store_true", help="Enable fused Metal kernels with --device mlx")
     parser.add_argument("--speakers", type=int, help="Known speaker count, if available")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--runs", type=int, default=1)
@@ -37,6 +38,9 @@ def main():
     args = parser.parse_args()
     if args.runs < 1 or args.threads < 1 or (args.speakers is not None and args.speakers < 1):
         parser.error("runs, threads and speaker count must be positive")
+
+    if args.megakernels and args.device != "mlx":
+        parser.error("--megakernels requires --device mlx")
 
     torch.set_num_threads(args.threads)
     waveform = load_audio(args.audio)
@@ -46,7 +50,7 @@ def main():
     if args.device == "mlx":
         import mlx.core as mx
         from murmur.diarization.mlx import MLXDiarizer
-        diarizer = MLXDiarizer()
+        diarizer = MLXDiarizer(megakernels=args.megakernels)
         device = "mlx"
         pipe = diarizer
         placements = dict.fromkeys(("segmentation", "embedding", "clustering"), "mlx:gpu")
@@ -65,7 +69,7 @@ def main():
                   embedding_batch=pipe.embedding_batch_size, runs=[])
 
     if device == "mlx":
-        result["mlx"] = version("mlx")
+        result.update(mlx=version("mlx"), megakernels=args.megakernels)
     else:
         result["pyannote_audio"] = version("pyannote.audio")
 

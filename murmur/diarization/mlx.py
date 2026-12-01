@@ -55,10 +55,10 @@ def timeline(activity, labels, speakers, duration, requested=None):
 
 class MLXDiarizer:
     """Pyannote segmentation-3.0 and WeSpeaker ResNet34-LM, both on MLX."""
-    segmentation_batch_size = 96
+    segmentation_batch_size = 32
     embedding_batch_size = 8
 
-    def __init__(self, token=None, *, checkpoint=None):
+    def __init__(self, token=None, *, checkpoint=None, megakernels: bool = False):
         if checkpoint is None:
             from huggingface_hub import snapshot_download
             checkpoint = snapshot_download(
@@ -70,9 +70,12 @@ class MLXDiarizer:
         config = json.loads((directory / "config.json").read_text())
         if config.get("format") != "murmur-diarization-mlx-v1":
             raise ValueError(f"Unsupported MLX diarization checkpoint in {directory}")
+        self.megakernels = megakernels
+        if megakernels:
+            self.segmentation_batch_size = 96
         with mx.stream(mx.gpu):
-            self.segment = Segmentation(mx.load(str(directory / "segmentation.safetensors")))
-            self.embed = WeSpeaker(mx.load(str(directory / "wespeaker.safetensors")))
+            self.segment = Segmentation(mx.load(str(directory / "segmentation.safetensors")), megakernels=megakernels)
+            self.embed = WeSpeaker(mx.load(str(directory / "wespeaker.safetensors")), megakernels=megakernels)
         self._lock = threading.Lock()
 
     def __call__(self, wav16, min_speakers=None, *, num_speakers=None, hook=None):
@@ -94,7 +97,7 @@ class MLXDiarizer:
             if not activity.any().item():
                 return []
             embeddings = self._batches("embeddings", self.embed, self.embedding_batch_size, hook, windows, activity)
-            labels, speakers = assign(embeddings, activity, min_speakers, num_speakers)
+            labels, speakers = assign(embeddings, activity, min_speakers, num_speakers, megakernels=self.megakernels)
             return timeline(activity, labels, speakers, duration, num_speakers)
 
     @staticmethod

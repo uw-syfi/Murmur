@@ -46,8 +46,9 @@ _lstm = mx.fast.metal_kernel(
 
 
 class Segmentation:
-    def __init__(self, weights):
+    def __init__(self, weights, *, megakernels=False):
         self.w = weights
+        self.megakernels = megakernels
 
     def norm(self, x, prefix):
         return ((x - x.mean(axis=1, keepdims=True)) * mx.rsqrt(x.var(axis=1, keepdims=True) + 1e-5)
@@ -64,7 +65,7 @@ class Segmentation:
 
     def directions(self, x, layer):
         batch, steps, _ = x.shape
-        if batch % 8:
+        if not self.megakernels or batch % 8:
             return mx.concatenate([self.direction(x, layer, False),
                                    self.direction(x, layer, True)], axis=-1)
         inputs = []
@@ -96,6 +97,9 @@ class Segmentation:
         return powerset[logits.argmax(axis=-1)]
 
     def __call__(self, windows):
+        if not self.megakernels:
+            return self.classify(self.sincnet(windows))
+
         # SincNet's first convolution has a much longer time axis than the
         # LSTM input. Finish each front-end slice before starting the next.
         if len(windows) <= 32:
@@ -128,14 +132,15 @@ def _bias_residual_relu(x, bias, residual):
 
 
 class WeSpeaker:
-    def __init__(self, weights):
+    def __init__(self, weights, *, megakernels=False):
         self.w = weights
+        self.megakernels = megakernels
 
         # Apple-family matrix instructions operate on FP32 throughout.
         # Pack immutable filters once and retain stock convolution elsewhere.
         self.stem_weights = None
         self.winograd = {}
-        if mx.metal.is_available() and mx.device_info(mx.gpu)["device_name"].startswith("Apple M"):
+        if megakernels and mx.metal.is_available() and mx.device_info(mx.gpu)["device_name"].startswith("Apple M"):
             stem = weights.get("conv1.weight")
             bias = weights.get("conv1.bias")
             if (stem is not None and stem.shape == (32, 3, 3, 1) and stem.dtype == mx.float32
@@ -181,11 +186,15 @@ class WeSpeaker:
             operator = winograd_f5 if kernel.shape[0] in (128, 256) else winograd_rect
             return operator.convolution(x, self.winograd[name], bias, residual)
         out = mx.conv2d(x, kernel, stride=stride, padding=kernel.shape[1] // 2)
+        if self.megakernels:
+            if residual is not None:
+                return _bias_residual_relu(out, bias, residual)
+            if relu:
+                return _bias_relu(out, bias)
+        out = out + bias
         if residual is not None:
-            return _bias_residual_relu(out, bias, residual)
-        if relu:
-            return _bias_relu(out, bias)
-        return out + bias
+            return nn.relu(out + residual)
+        return nn.relu(out) if relu else out
 
     def __call__(self, audio, activity):
         features = self.features(audio)

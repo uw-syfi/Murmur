@@ -43,6 +43,9 @@ reconstruction on the Apple GPU to link speakers across chunks. It downloads 32.
 weights once and reuses the Hugging Face cache. [Public MLX checkpoints](https://huggingface.co/efficient-speech/Pyannote-Diarization-3.1-MLX-FP32)
 Pass `--no-diarize` to skip it; MOSS and VibeVoice then label speakers within each chunk.
 
+Add `--megakernels` to opt in to fused Metal kernels for pyannote segmentation, WeSpeaker embeddings,
+and clustering. In Python, pass `megakernels=True` to `Murmur.load`.
+
 On an M4 Max, MLX diarized the 17.5-minute AMI ES2004a meeting in 18.74 s on the headset mix
 and 17.79 s on the distant mic. PyTorch MPS took 46.94 s and 46.93 s, respectively, with matching
 speaker turns. [Benchmark and scoring details](../benchmarks/pyannote-mac.md)

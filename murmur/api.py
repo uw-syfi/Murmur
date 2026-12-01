@@ -61,7 +61,7 @@ class Murmur:
              gpu_memory_utilization: float | None = None, keep_failed_output: bool = False,
              backend: str = "vllm", checkpoint: str | Path | None = None,
              quantization: str | None = None, mmproj: str | Path | None = None,
-             llama_bin: str | Path | None = None, cpu_only: bool = False) -> "Murmur":
+             llama_bin: str | Path | None = None, cpu_only: bool = False, megakernels: bool = False) -> "Murmur":
         """Load a model.
 
         model          "vibevoice" (VibeVoice-ASR), "moss" (MOSS-Transcribe-Diarize), "voxtral"
@@ -72,6 +72,7 @@ class Murmur:
         mmproj         matching audio projector when checkpoint is a local GGUF file.
         llama_bin      llama-server executable for the managed llama.cpp backend.
         quantization   MLX weight format; bf16/int4/int8 select published weights when checkpoint is omitted.
+        megakernels    opt in to fused Metal kernels where supported by the MLX backend.
         checkpoint     MLX model directory/Hub ID overriding automatic checkpoint selection, or a llama.cpp
                        GGUF file/Hub repo[:quant].
         url            an already running server (``murmur serve``); otherwise one is started
@@ -92,6 +93,8 @@ class Murmur:
         gpu_memory_utilization  share of the GPU the started server takes (default 0.70, leaving
                        room for pyannote and the draft model on the same GPU).
         """
+        if megakernels and backend != "mlx":
+            raise ValueError("megakernels=True requires backend='mlx'.")
         client_cls = get_model(model)
         if backend in ("llama.cpp", "llama-cpp"):
             from .models.llama_cpp import llama_client
@@ -160,7 +163,7 @@ class Murmur:
             mlx_diarizer = None
             if diarize:
                 from .diarization.mlx import MLXDiarizer
-                mlx_diarizer = MLXDiarizer(hf_token)
+                mlx_diarizer = MLXDiarizer(hf_token, megakernels=megakernels)
             return cls(client, chunk_s=chunk_s, batch_size=batch_size or 1, language=language,
                        draft_windows=use_drafts, drafter=drafter,
                        diarizer=mlx_diarizer, keep_failed_output=keep_failed_output)
