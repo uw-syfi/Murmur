@@ -66,7 +66,8 @@ def vibevoice(args, warm):
     from murmur.models import vibevoice as vv
 
     with Murmur.load("vibevoice", backend="mlx", checkpoint=args.checkpoint, speculative="murmur",
-                     diarize=True, language="en", chunk_s=args.chunk_s, batch_size=args.batch_size) as pipeline:
+                     diarize=True, language="en", chunk_s=args.chunk_s, batch_size=args.batch_size,
+                     megakernels=args.megakernels) as pipeline:
         if args.draft_precision == "cpu-int8":
             from murmur.drafting.whisper_drafts import WhisperDrafter
             pipeline.drafter = WhisperDrafter("en", device="cpu", compute_type="int8")
@@ -235,6 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--timeline", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--megakernels", action="store_true", help="Enable the fused VibeVoice speech encoder")
     parser.add_argument("--batch-size", type=int, default=1, help="maximum VibeVoice target batch size")
     parser.add_argument("--chunk-s", type=float, default=330, help="VibeVoice target chunk length in seconds")
     parser.add_argument("--draft-precision", choices=["fp16", "int8", "int4", "cpu-int8"], default="fp16",
@@ -251,6 +253,7 @@ if __name__ == "__main__":
     result = (vibevoice if args.system == "vibevoice" else whisperx)(args, warm)
     result.update(system=args.system, audio=args.audio.name, audio_sha256=args.audio_hash)
     if args.system == "vibevoice":
-        result.update(batch_size=args.batch_size, chunk_s=args.chunk_s, draft_precision=args.draft_precision)
+        result.update(batch_size=args.batch_size, chunk_s=args.chunk_s, draft_precision=args.draft_precision,
+                      megakernels=args.megakernels)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print("Saved", args.output, flush=True)
