@@ -42,6 +42,7 @@ def _load_pipeline(a):
                        mmproj=a.mmproj, llama_bin=a.llama_bin, served_name=a.served_name, cpu_only=a.cpu_only,
                        single_pass_server=a.single_pass and a.backend in ("llama.cpp", "llama-cpp"),
                        language=a.language, gpu=a.gpu, diarize=not a.no_diarize,
+                       megakernels=a.megakernels,
                        draft_windows=None if a.draft_windows == "auto" else a.draft_windows == "on")
 
 
@@ -85,6 +86,8 @@ def _add_pipeline_options(parser):
     parser.add_argument("--served-name", help="model alias on an existing server")
     parser.add_argument("--url", default=None, help="running vLLM or llama.cpp server (default: start one)")
     parser.add_argument("--draft-dir", default=None)
+    parser.add_argument("--megakernels", action="store_true",
+                        help="Enable fused Metal kernels on supported MLX paths.")
     parser.add_argument("--draft-windows", choices=["auto", "on", "off"], default="auto")
     parser.add_argument("--chunk-s", type=float, default=330.0)
     parser.add_argument("--batch-size", type=int, help="concurrent chunks (defaults to 8 on vLLM and 1 on MLX and llama.cpp; "

@@ -98,5 +98,8 @@ with one target chunk still runs at batch 1. In one warm M4 Max BF16 run on the 
 ES2004a headset recording, four chunks took 350.8 s at batch 4 and 529.2 s at batch 1, including
 diarization. WER was 19.16% and 19.24%, respectively.
 
+Add `--megakernels` to opt in to the fused Metal speech encoder during offline VibeVoice draft
+verification. In Python, pass `megakernels=True` to `Murmur.load` along with `draft_windows=True`.
+
 Use the same chunk size and diarization settings with `--draft-windows off` for a latency comparison.
 `--single-pass` selects the greedy baseline even when draft windows are enabled.
