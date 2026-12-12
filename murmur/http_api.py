@@ -33,6 +33,12 @@ def transcription_app(model, *, single_pass=False):
             return _error(exc.description, exc.code)
         if file is None:
             return _error("Upload a recording in the multipart field 'file'", 400)
+        num_speakers = request.form.get("num_speakers")
+        if num_speakers is not None and not (num_speakers.isdecimal() and int(num_speakers) > 0):
+            return _error("num_speakers must be a positive integer", 400)
+        diarizer = model.diarizer
+        if num_speakers and (diarizer is None or not getattr(diarizer, "min_speakers_hint", True)):
+            return _error("num_speakers needs a diarizer that takes a speaker count", 400)
         try:
             samples, sr = read_audio_file(file.stream)
         except (RuntimeError, ValueError):
@@ -40,7 +46,8 @@ def transcription_app(model, *, single_pass=False):
         if not samples.size:
             return _error("The recording contains no samples", 400)
         try:
-            transcript = model.transcribe(samples, sr=sr, single_pass=single_pass)
+            transcript = model.transcribe(samples, sr=sr, single_pass=single_pass,
+                                          num_speakers=num_speakers and int(num_speakers))
             return Response(transcript.to_json(), mimetype="application/json")
         except Exception:
             log.exception("transcription failed")

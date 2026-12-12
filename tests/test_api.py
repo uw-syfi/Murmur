@@ -119,13 +119,14 @@ def test_parse_stm_keeps_the_first_word(tmp_path):
 
 
 class CountingDiarizer:
-    """One speaker everywhere; records each call's min_speakers."""
+    """One speaker everywhere; records each call's min_speakers and num_speakers."""
 
     def __init__(self, hint):
-        self.min_speakers_hint, self.calls = hint, []
+        self.min_speakers_hint, self.calls, self.counts = hint, [], []
 
-    def __call__(self, wav16, min_speakers=None):
+    def __call__(self, wav16, min_speakers=None, **kw):
         self.calls.append(min_speakers)
+        self.counts.append(kw)
         return [(0.0, 20.0, "A"), (25.0, 45.0, "A")]
 
 
@@ -136,6 +137,24 @@ def test_rediarization_only_for_diarizers_that_take_a_speaker_hint(hint, expecte
     m = Murmur(FakeVibeVoice(), chunk_s=20.0, batch_size=2, diarizer=d)
     m.transcribe(np.zeros(SR * 50, dtype=np.float32), sr=SR)
     assert d.calls == expected
+
+
+def test_num_speakers_reaches_every_diarization_pass():
+    """A known count goes to the first pass and to the re-run during stitching; omitted, nothing is passed."""
+    d = CountingDiarizer(True)
+    m = Murmur(FakeVibeVoice(), chunk_s=20.0, batch_size=2, diarizer=d)
+    audio = np.zeros(SR * 50, dtype=np.float32)
+    m.transcribe(audio, sr=SR, num_speakers=3)
+    m.transcribe(audio, sr=SR)
+    assert d.calls == [None, 2, None, 2] and d.counts == [{"num_speakers": 3}] * 2 + [{}] * 2
+
+
+@pytest.mark.parametrize("d, count", [(CountingDiarizer(True), 0), (CountingDiarizer(False), 2), (None, 2)])
+def test_num_speakers_must_be_positive_and_needs_a_diarizer_that_takes_a_count(d, count):
+    """Nemotron and a pipeline without diarization cannot honor an exact count."""
+    with pytest.raises(ValueError, match="num_speakers"):
+        Murmur(FakeVibeVoice(), diarizer=d).transcribe(np.zeros(SR, dtype=np.float32), sr=SR, num_speakers=count)
+    assert d is None or d.calls == []
 
 
 def test_merge_same_speaker_joins_short_pauses_per_speaker():
