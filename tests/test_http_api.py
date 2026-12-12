@@ -35,6 +35,20 @@ def test_api_loads_selected_backend(backend, megakernels, monkeypatch):
     serve.assert_called_once_with(model, "127.0.0.1", 8123, single_pass=True)
 
 
+def test_transcribe_passes_num_speakers(monkeypatch):
+    model = MagicMock()
+    monkeypatch.setattr(Murmur, "load", MagicMock(return_value=nullcontext(model)))
+    assert cli.main(["transcribe", "meeting.wav", "--num-speakers", "3"]) == 0
+    model.transcribe.assert_called_once_with("meeting.wav", single_pass=False, num_speakers=3)
+
+
+def _upload(client, **fields):
+    wav = io.BytesIO()
+    sf.write(wav, np.full((8000, 2), [0.25, 0.75]), 8000, format="WAV")
+    wav.seek(0)
+    return client.post("/transcriptions", data={"file": (wav, "meeting.wav"), **fields})
+
+
 def test_uploads_return_transcript_json_from_loaded_pipeline():
     model = MagicMock()
     transcript = Transcript([Segment("A", 0.0, 1.0, "hello")], 1.0)
@@ -42,16 +56,25 @@ def test_uploads_return_transcript_json_from_loaded_pipeline():
     client = Client(http_api.transcription_app(model, single_pass=True))
 
     for _ in range(2):
-        wav = io.BytesIO()
-        sf.write(wav, np.full((8000, 2), [0.25, 0.75]), 8000, format="WAV")
-        wav.seek(0)
-        response = client.post("/transcriptions", data={"file": (wav, "meeting.wav")})
+        response = _upload(client)
         assert response.status_code == 200
         assert response.json == transcript.to_dict()
     assert model.transcribe.call_count == 2
     for call in model.transcribe.call_args_list:
         np.testing.assert_array_equal(call.args[0], np.full(8000, 0.5))
-        assert call.kwargs == {"sr": 8000, "single_pass": True}
+        assert call.kwargs == {"sr": 8000, "single_pass": True, "num_speakers": None}
+
+
+def test_consecutive_uploads_reach_the_diarizer_with_their_own_counts():
+    from test_api import CountingDiarizer, FakeVibeVoice
+    d = CountingDiarizer(True)
+    client = Client(http_api.transcription_app(Murmur(FakeVibeVoice(), diarizer=d)))
+    for fields in ({"num_speakers": "2"}, {}, {"num_speakers": "5"}):
+        assert _upload(client, **fields).status_code == 200
+    assert d.counts == [{"num_speakers": 2}] * 2 + [{}] * 2 + [{"num_speakers": 5}] * 2  # two passes per request
+    d.min_speakers_hint = False  # as Nemotron
+    response = _upload(client, num_speakers="2")
+    assert response.status_code == 400 and "num_speakers" in response.json["error"]
 
 
 def test_invalid_upload_returns_json_without_transcribing():
@@ -59,6 +82,9 @@ def test_invalid_upload_returns_json_without_transcribing():
     client = Client(http_api.transcription_app(model))
     for data in ({}, {"file": (io.BytesIO(b"bad audio"), "meeting.wav")}):
         response = client.post("/transcriptions", data=data)
+        assert response.status_code == 400 and response.json["error"]
+    for count in ("0", "-1", "two", ""):
+        response = _upload(client, num_speakers=count)
         assert response.status_code == 400 and response.json["error"]
     assert client.get("/transcriptions").status_code == 405
     assert client.post("/unknown").status_code == 404

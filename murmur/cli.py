@@ -65,7 +65,7 @@ def _api(a) -> int:
 def _transcribe(a) -> int:
     with _load_pipeline(a) as m:
         for f in a.files:
-            t = m.transcribe(f, single_pass=a.single_pass)
+            t = m.transcribe(f, single_pass=a.single_pass, num_speakers=a.num_speakers)
             print(t.to_json(indent=1) if a.json else f"== {f}\n{t}")
     return 0
 
@@ -127,6 +127,7 @@ def main(argv=None) -> int:
     t.add_argument("files", nargs="+")
     _add_pipeline_options(t)
     t.add_argument("--json", action="store_true")
+    t.add_argument("--num-speakers", type=int, help="exact number of speakers (default: counted by the diarizer)")
     t.set_defaults(func=_transcribe)
 
     api = sub.add_parser("api", help="serve the Murmur transcription pipeline over HTTP")

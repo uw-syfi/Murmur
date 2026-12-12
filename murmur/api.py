@@ -216,7 +216,7 @@ class Murmur:
                    keep_failed_output=keep_failed_output, owns_draft_dir=owns)
 
     def transcribe(self, audio, sr: int | None = None, *, single_pass: bool = False,
-                   timeline=None) -> Transcript:
+                   timeline=None, num_speakers: int | None = None) -> Transcript:
         """Transcribe one recording (a path, or a waveform with ``sr``).
 
         single_pass  decode the whole recording in one request (the baseline; no chunking).
@@ -224,14 +224,25 @@ class Murmur:
                      pieces that fit, and their speakers are linked as for target chunks.
         timeline     a precomputed diarization timeline [(start, end, speaker), ...] to use
                      instead of running the diarizer (its time is then not counted).
+        num_speakers the exact number of speakers, given to every diarization pass (pyannote
+                     only); by default the diarizer counts them.
         """
         return self.transcribe_batch([audio], sr=sr, single_pass=single_pass,
-                                     timelines=None if timeline is None else [timeline])[0]
+                                     timelines=None if timeline is None else [timeline],
+                                     num_speakers=num_speakers)[0]
 
     def transcribe_batch(self, audios: list, sr: int | None = None, *, single_pass: bool = False,
-                         timelines: list | None = None) -> list[Transcript]:
+                         timelines: list | None = None, num_speakers: int | None = None) -> list[Transcript]:
         """Transcribe several recordings, decoding all their chunks through one shared pool
         of ``batch_size`` concurrent requests (dataset throughput)."""
+        kw = {}
+        if num_speakers is not None:
+            if num_speakers < 1:
+                raise ValueError("num_speakers must be positive")
+            # Nemotron takes no speaker count
+            if self.diarizer is None or not getattr(self.diarizer, "min_speakers_hint", True):
+                raise ValueError("num_speakers needs a diarizer that takes a speaker count; use diarizer='pyannote'")
+            kw = {"num_speakers": num_speakers}
         timer = Timer()
         wavs = [load_audio(a, sr) for a in audios]
         durs = [w.shape[0] / SR for w in wavs]
@@ -250,7 +261,7 @@ class Murmur:
                     if timelines is not None and timelines[r] is not None:
                         tls[r] = [tuple(t) for t in timelines[r]]
                     elif self.diarizer is not None:
-                        tls[r] = self.diarizer(w)
+                        tls[r] = self.diarizer(w, **kw)
             jobs = [(r, a, b) for r in range(len(wavs))
                     for a, b in (max_length_bounds(durs[r], max_s, tls[r]) if single_pass
                                  else chunk_bounds(durs[r], self.chunk_s, tls[r]))]
@@ -345,7 +356,7 @@ class Murmur:
                 segs = sorted((s for i in idx for s in attribute(replies[i].text, asr_words[i], jobs[i][1],
                                                                    jobs[i][2], tls[r])), key=lambda s: s.start)
             else:
-                segs = self._stitch(r, idx, jobs, replies, wavs, tls, single_pass, timer)
+                segs = self._stitch(r, idx, jobs, replies, wavs, tls, single_pass, timer, kw)
             stats = {"n_chunks": len(idx), "chunks_failed": sum(self.client.flagged(replies[i]) for i in idx),
                      "request_s": [round(replies[i].seconds, 3) for i in idx],
                      "chunks": [(jobs[i][1], jobs[i][2]) for i in idx], "stages_s": dict(timer.stages)}
@@ -355,7 +366,7 @@ class Murmur:
             out.append(Transcript(segs, durs[r], stats))
         return out
 
-    def _stitch(self, r, idx, jobs, replies, wavs, tls, single_pass, timer):
+    def _stitch(self, r, idx, jobs, replies, wavs, tls, single_pass, timer, kw):
         """A diarizing model's chunk outputs, with the model-informed speaker-count hint."""
         pieces = [(jobs[i][1], jobs[i][2], self.client.parse(replies[i].text, keep_raw=self.keep_failed_output))
                   for i in idx]
@@ -364,7 +375,7 @@ class Murmur:
             k = chunk_speaker_count([p[2] for p in pieces])
             if k > 1 and len({t[2] for t in tl}) < k:
                 with timer("rediarization"):
-                    tl = self.diarizer(wavs[r], min_speakers=k) or tl
+                    tl = self.diarizer(wavs[r], min_speakers=k, **kw) or tl
         whole = single_pass and len(pieces) == 1  # one request: the model's own speaker labels
         return stitch(pieces, None if whole else tl, merge_gap_s=self.client.merge_gap_s,
                       clamp=self.client.clamp_to_chunk)

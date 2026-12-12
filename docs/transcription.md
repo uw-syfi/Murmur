@@ -80,3 +80,10 @@ target. On vLLM, `--batch-size` controls how many chunks decode concurrently
 Use `--single-pass` (Python: `model.transcribe("meeting.wav", single_pass=True)`)
 to run the baseline. Recordings longer than the model's audio limit are still
 split to fit. [Model limits](../README.md#supported-models)
+
+## Set the speaker count
+
+When you know how many people speak, pass `--num-speakers 4` (Python:
+`model.transcribe("meeting.wav", num_speakers=4)`; HTTP: add `-F num_speakers=4`
+to the upload). pyannote then looks for exactly that many speakers in each
+diarization pass. Without it the diarizer counts them. Nemotron takes no speaker count.
