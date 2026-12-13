@@ -76,3 +76,6 @@ logs/
 results/
 scratch_*
 !docs/media/*.mp4
+
+# macOS app (apps/mac)
+apps/mac/MurmurApp/.build/
