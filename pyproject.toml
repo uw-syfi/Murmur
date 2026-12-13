@@ -38,6 +38,8 @@ dependencies = [
 diarize = ["pyannote.audio>=4.0"]
 mlx-diarize = ["huggingface-hub", "mlx>=0.32.5"]
 mlx-nemotron = ["mlx-audio==0.6.8"]
+# Live transcription and the macOS app (apps/mac): streaming Nemotron speakers, VAD/turn cuts, mic capture.
+mlx-live = ["murmur-asr[mlx-diarize,mlx-nemotron]", "sounddevice"]
 # Whisper draft windows for the vLLM backend.
 drafts = ["faster-whisper>=1.0", "opencc"]
 mlx-drafts = ["mlx-audio[stt]==0.6.8", "opencc"]
