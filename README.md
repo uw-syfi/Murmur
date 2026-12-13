@@ -32,6 +32,12 @@ MOSS prints timestamped speaker turns. Example output for a short recording:
 
 For Python examples, JSON output and the local HTTP API (`murmur api`), see the [transcription guide](docs/transcription.md).
 
+### Live transcription on Mac
+
+[`apps/mac`](apps/mac) is a native macOS app for live, on-device meeting transcription. It shows live text with
+speaker labels while you record, then replaces it with Murmur's full transcript when you end. Install it with
+`apps/mac/install.sh`.
+
 ## How Murmur works
 
 - **Across chunks:** Murmur decodes ~5-minute target chunks in parallel. This intermediate size gives
